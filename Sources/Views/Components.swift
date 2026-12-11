@@ -9,7 +9,7 @@ struct BookCoverView: View {
         Color.clear
             .aspectRatio(3.0 / 4.0, contentMode: .fit)
             .overlay {
-                CachedImage(url: url) { phase, _ in
+                CachedImage(url: url, maxPixelSize: 480) { phase, _ in
                     switch phase {
                     case .success(let image):
                         Image(uiImage: image).resizable().scaledToFill()

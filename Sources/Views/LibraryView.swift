@@ -170,6 +170,9 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
             let res = try? await IkanmhAPI.booklist(tag: t, area: a, end: e, page: next)
             if let res, key == filterKey {
                 prefetched[next] = res
+                // 下一页封面也提前下好，滑到底直接出图不转圈
+                let covers = res.list.compactMap { URL(string: $0.cover) }
+                Task { await ImageCache.shared.prefetch(urls: covers, maxPixelSize: 480) }
             }
             return res
         }

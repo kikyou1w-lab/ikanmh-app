@@ -5,7 +5,7 @@ import UIKit
 
 /// 竖屏章节阅读器：图片全部来自 API 返回的图片地址，逐张滚动加载；
 /// 点按切换界面显隐；底部上一话 / 目录 / 下一话。黑色背景，无广告。
-/// 图片走磁盘 + 内存缓存并预加载后面 3 张；打开时回到上次看到的位置；
+/// 图片走磁盘 + 内存缓存并预加载后面 10 张；打开时回到上次看到的位置；
 /// 图片加载失败点一下重试。
 struct ReaderView: View {
     var book: BookDetail
@@ -49,7 +49,7 @@ struct ReaderView: View {
                             ForEach(Array(detail.images.enumerated()), id: \.offset) { index, url in
                                 ReaderImage(
                                     url: url,
-                                    prefetchURLs: Array(detail.images.dropFirst(index + 1).prefix(3))
+                                    prefetchURLs: Array(detail.images.dropFirst(index + 1).prefix(10))
                                 )
                                 .tag(index)
                             }
@@ -70,7 +70,7 @@ struct ReaderView: View {
                                 ForEach(Array(detail.images.enumerated()), id: \.offset) { index, url in
                                     ReaderImage(
                                         url: url,
-                                        prefetchURLs: Array(detail.images.dropFirst(index + 1).prefix(3))
+                                        prefetchURLs: Array(detail.images.dropFirst(index + 1).prefix(10))
                                     )
                                     .id(index)
                                     .onAppear { onPageAppear(index) }
@@ -184,9 +184,32 @@ struct ReaderView: View {
             let d = try await IkanmhAPI.chapter(id: currentChapter.id)
             detail = d
             error = nil
+            warmUp(d)
             store.recordHistory(book: book, chapter: ChapterRef(id: d.id, title: d.title))
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    /// 章节一打开就并行预热：首屏 6 张高优先级先下，其余低优先级排队；
+    /// 再顺手把下一章的图片列表和前 8 张图提前拉好，点「下一话」秒开
+    /// （2026-12-12 老板反馈点进章节内容还转圈）。
+    private func warmUp(_ d: ChapterDetail) {
+        let urls = d.images.compactMap { URL(string: $0) }
+        Task {
+            for url in urls.prefix(6) {
+                Task { _ = await ImageCache.shared.image(for: url) }
+            }
+            await ImageCache.shared.prefetch(urls: Array(urls.dropFirst(6)))
+        }
+        if let next = d.next {
+            Task {
+                // 等首屏图先下完再拉下一章，不抢当前章带宽
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let nd = try? await IkanmhAPI.chapter(id: next.id) else { return }
+                let nextURLs = nd.images.prefix(8).compactMap { URL(string: $0) }
+                await ImageCache.shared.prefetch(urls: nextURLs)
+            }
         }
     }
 
