@@ -54,9 +54,8 @@ actor ImageCache {
         }
         // 磁盘读+解码放后台并行做：以前都在 actor 里串行执行，
         // 一屏封面逐张排队解码，滚动时明显卡顿
-        let diskImage = await Task.detached(priority: .userInitiated) { [directory] in
-            Self.loadAndDecode(url: url, directory: directory, maxPixelSize: maxPixelSize)
-        }.value
+        let dir = directory
+        let diskImage = await Self.loadAndDecode(url: url, directory: dir, maxPixelSize: maxPixelSize)
         if let img = diskImage {
             memory.setObject(img, forKey: key as NSString, cost: Self.cost(of: img))
             return img
@@ -142,11 +141,12 @@ actor ImageCache {
 
     /// 按最大边长降采样解码：章节原图常有两三千像素宽，屏幕只要约 1300，
     /// 直接解原图又慢又吃内存。降采样后显示效果不变。
+    // nonisolated async 在全局执行器上跑，不占 actor 的串行队列
     private nonisolated static func decodeDetached(_ data: Data, maxPixelSize: Int) async -> UIImage? {
-        await Task.detached(priority: .userInitiated) { decode(data, maxPixelSize: maxPixelSize) }.value
+        decode(data, maxPixelSize: maxPixelSize)
     }
 
-    private nonisolated static func loadAndDecode(url: URL, directory: URL, maxPixelSize: Int) -> UIImage? {
+    private nonisolated static func loadAndDecode(url: URL, directory: URL, maxPixelSize: Int) async -> UIImage? {
         let hash = SHA256.hash(data: Data(url.absoluteString.utf8))
         let name = hash.map { String(format: "%02x", $0) }.joined()
         let file = directory.appendingPathComponent(name)
