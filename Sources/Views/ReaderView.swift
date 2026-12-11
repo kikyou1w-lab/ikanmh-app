@@ -55,6 +55,9 @@ struct ReaderView: View {
                             }
                         }
                         .tabViewStyle(.page(indexDisplayMode: .never))
+                        // 分页滚动与系统侧滑返回抢左边缘手势会撕裂画面：
+                        // 让分页手势等侧滑返回先判定，边缘滑动只触发返回。
+                        .background(PopGesturePriorityFix())
                         .onTapGesture { chromeHidden.toggle() }
                         .onChange(of: currentIndex) { _ in saveProgress(force: false) }
                         .onAppear {
@@ -97,6 +100,9 @@ struct ReaderView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
         }
+        // 内容全屏铺满、工具栏浮在上面：转场和显隐工具栏时安全区变化
+        // 不再挤压阅读画面，避免侧滑返回时错位撕裂。
+        .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .navigationTitle(detail?.title ?? currentChapter.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -284,6 +290,51 @@ struct ReaderImage: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// 左右翻页（TabView 分页）时，分页滚动的拖动手势与系统侧滑返回
+/// 同时响应左边缘滑动，两边各动一半，画面撕裂重叠。
+/// 这里找到分页的 UIScrollView，让它的拖动手势等侧滑返回手势
+/// 判定失败后才生效：从左边缘滑只触发返回，在别处滑正常翻页。
+struct PopGesturePriorityFix: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async {
+            guard let nav = uiView.owningViewController?.navigationController,
+                  let pop = nav.interactivePopGestureRecognizer else { return }
+            pop.isEnabled = true
+            for scrollView in uiView.owningViewController?.view.allScrollViews ?? []
+            where scrollView.isPagingEnabled {
+                scrollView.panGestureRecognizer.require(toFail: pop)
+            }
+        }
+    }
+}
+
+private extension UIView {
+    var owningViewController: UIViewController? {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let vc = current as? UIViewController { return vc }
+            responder = current.next
+        }
+        return nil
+    }
+
+    var allScrollViews: [UIScrollView] {
+        var result: [UIScrollView] = []
+        for sub in subviews {
+            if let scroll = sub as? UIScrollView { result.append(scroll) }
+            result.append(contentsOf: sub.allScrollViews)
+        }
+        return result
     }
 }
 
