@@ -450,6 +450,15 @@ actor DirectSiteClient {
     /// 上次成功的域名下标，下次先试它
     private var domainIndex = 0
 
+    /// 专用会话：同域名并发连接 12（默认 6），补更新日期逐本抓详情页时更快
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.httpMaximumConnectionsPerHost = 12
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
     // MARK: 抓取
 
     /// 单次请求，不重试；失败由调用方换域名
@@ -468,7 +477,7 @@ actor DirectSiteClient {
                 try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
             }
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else {
                     throw DirectError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
                 }
@@ -519,7 +528,7 @@ actor DirectSiteClient {
     /// 写回。直连首页冷算从 34 个详情页请求降到 1-2 个。
     private let datesCacheKey = "ikanmh.dates.cache.v1"
     private let datesCacheSavedAtKey = "ikanmh.dates.cache.v1.savedAt"
-    private let datesCacheTTL: TimeInterval = 6 * 3600
+    private let datesCacheTTL: TimeInterval = 24 * 3600
 
     private func loadDatesCache() -> [Int: String] {
         let savedAt = UserDefaults.standard.double(forKey: datesCacheSavedAtKey)
@@ -534,7 +543,7 @@ actor DirectSiteClient {
 
     private func saveDatesCache(_ map: [Int: String]) {
         var raw: [String: String] = [:]
-        for (k, v) in map.prefix(800) { raw[String(k)] = v }
+        for (k, v) in map.prefix(3000) { raw[String(k)] = v }
         UserDefaults.standard.set(raw, forKey: datesCacheKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: datesCacheSavedAtKey)
     }
@@ -673,12 +682,63 @@ actor DirectSiteClient {
         }
     }
 
-    func chapter(id: Int) async throws -> ChapterDetail {
+    // MARK: 章节本地缓存
+    //
+    // 章节的图片列表基本不变：看过的章节存一份到磁盘，再点进来直接出图，
+    // 不用等抓 HTML（2026-12-12 老板反馈点进章节还转圈）。
+    // 缓存超过 24 小时才后台刷新一份，下次打开用新的；图片本身走 ImageCache。
+
+    private var chapterMemory: [Int: ChapterDetail] = [:]
+
+    private var chapterCacheDir: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let dir = caches.appendingPathComponent("ikanmh-chapters", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func loadCachedChapter(id: Int) -> (ChapterDetail, Date)? {
+        if let hit = chapterMemory[id] { return (hit, Date()) }
+        let file = chapterCacheDir.appendingPathComponent("\(id).json")
+        guard let data = try? Data(contentsOf: file),
+              let detail = try? JSONDecoder().decode(ChapterDetail.self, from: data),
+              !detail.images.isEmpty else { return nil }
+        let savedAt = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate ?? .distantPast
+        chapterMemory[id] = detail
+        return (detail, savedAt)
+    }
+
+    private func saveCachedChapter(_ detail: ChapterDetail) {
+        chapterMemory[detail.id] = detail
+        if chapterMemory.count > 60 { chapterMemory.removeAll(); chapterMemory[detail.id] = detail }
+        guard let data = try? JSONEncoder().encode(detail) else { return }
+        try? data.write(to: chapterCacheDir.appendingPathComponent("\(detail.id).json"), options: .atomic)
+    }
+
+    private func fetchChapter(id: Int) async throws -> ChapterDetail {
         try await withDomain { domain in
             let html = try await self.download(urlString: domain + "/chapter/\(id)")
             let detail = SiteParse.parseChapter(html, id: id)
             guard !detail.images.isEmpty else { throw DirectError.empty }
             return detail
         }
+    }
+
+    func chapter(id: Int) async throws -> ChapterDetail {
+        if let (cached, savedAt) = loadCachedChapter(id: id) {
+            if Date().timeIntervalSince(savedAt) > 24 * 3600 {
+                // 过期了：先给缓存秒开，后台刷新存好，下次用新的
+                Task {
+                    if let fresh = try? await self.fetchChapter(id: id) {
+                        self.saveCachedChapter(fresh)
+                    }
+                }
+            }
+            return cached
+        }
+        let detail = try await fetchChapter(id: id)
+        saveCachedChapter(detail)
+        return detail
     }
 }

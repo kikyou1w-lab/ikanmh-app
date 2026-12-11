@@ -271,7 +271,7 @@ struct BookDetail: Codable, Hashable {
     }
 }
 
-struct ChapterDetail: Decodable {
+struct ChapterDetail: Codable {
     var id: Int
     var book_id: Int
     var book_title: String
