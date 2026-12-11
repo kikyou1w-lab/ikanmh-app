@@ -65,9 +65,23 @@ struct LibraryView: View {
                             }
                             .padding()
                             if page < totalPages {
-                                Button(loadingMore ? "加载中…" : "加载更多") { Task { await loadMore() } }
-                                    .disabled(loadingMore)
+                                if let error {
+                                    // 自动加载失败才露手动重试，避免无限重试
+                                    Button("加载失败，点此重试") {
+                                        self.error = nil
+                                        Task { await loadMore() }
+                                    }
                                     .padding()
+                                } else {
+                                    // 滑到底自动续载下一页，不用再点「加载更多」
+                                    HStack(spacing: 8) {
+                                        ProgressView()
+                                        Text("加载中…").foregroundColor(.secondary)
+                                    }
+                                    .padding()
+                                    .id(page)  // 每页换身份：底部还露着时也能继续自动续载
+                                    .onAppear { Task { await loadMore() } }
+                                }
                             }
                         }
                     }
@@ -77,7 +91,9 @@ struct LibraryView: View {
             .navigationDestination(for: BookCard.self) { book in
                 BookDetailView(bookId: book.id)
             }
-            .task { reload() }
+            // .task 在从详情页返回时也会重新执行：已有数据就别 reload，
+            // 否则已加载的页被清掉、列表滚回最顶部（2026-12-11 老板录屏反馈）
+            .task { if books.isEmpty { reload() } }
         }
     }
 
