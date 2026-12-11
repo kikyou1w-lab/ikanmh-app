@@ -109,7 +109,7 @@ struct SearchView: View {
             do {
                 let res = try await IkanmhAPI.search(keyword: kw)
                 guard gen == searchGeneration else { return }
-                results = res.list
+                results = res.list.dedupedById
                 total = res.total
                 error = nil
             } catch {

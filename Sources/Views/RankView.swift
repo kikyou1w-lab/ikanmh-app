@@ -21,9 +21,12 @@ struct RankView: View {
                         .pickerStyle(.segmented)
                         .padding()
                         if rank.list(for: selected).isEmpty {
-                            Text("这个榜单暂时没有数据")
-                                .foregroundColor(.secondary)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            VStack(spacing: 12) {
+                                Text("这个榜单暂时没有数据").foregroundColor(.secondary)
+                                Button("刷新") { Task { await load(force: true) } }
+                                    .buttonStyle(.bordered)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
                         List(rank.list(for: selected)) { item in
                             NavigationLink(value: BookCard(id: item.id, title: item.title, cover: item.cover)) {
@@ -45,6 +48,8 @@ struct RankView: View {
                     }
                 } else if let error {
                     ErrorView(message: error) { Task { await load() } }
+                } else {
+                    LoadingView()
                 }
             }
             .navigationTitle("排行")
