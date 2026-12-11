@@ -22,3 +22,23 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
+    # 图标以 base64 文本入库（连接器推不了二进制），构建时解码生成各尺寸，
+    # 保证新图标真的打进包。Assets.xcassets 在 sources 里，actool 会编译它。
+    preBuildScripts:
+      - name: Generate AppIcon
+        script: |
+          set -e
+          cd "$SRCROOT"
+          base64 -D -i icon-src/AppIcon-1024.png.b64 -o /tmp/AppIcon-1024.png
+          ICON_DIR="Assets.xcassets/AppIcon.appiconset"
+          cp /tmp/AppIcon-1024.png "$ICON_DIR/AppIcon-1024.png"
+          for spec in "40 AppIcon-40.png" "60 AppIcon-60.png" "58 AppIcon-58.png" \
+                      "87 AppIcon-87.png" "80 AppIcon-80.png" "120 AppIcon-120.png" \
+                      "120 AppIcon-120-60.png" "180 AppIcon-180.png" "20 AppIcon-20.png" \
+                      "40 AppIcon-40-ipad.png" "29 AppIcon-29.png" "58 AppIcon-58-ipad.png" \
+                      "40 AppIcon-40-1x.png" "80 AppIcon-80-ipad.png" "76 AppIcon-76.png" \
+                      "152 AppIcon-152.png" "167 AppIcon-167.png"; do
+            set -- $spec
+            sips -z "$1" "$1" /tmp/AppIcon-1024.png --out "$ICON_DIR/$2" > /dev/null
+          done
+          echo "AppIcon generated: $(ls "$ICON_DIR" | wc -l) files"
