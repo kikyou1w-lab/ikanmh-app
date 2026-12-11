@@ -16,6 +16,10 @@ struct LibraryView: View {
     @State private var loading = false
     @State private var loadingMore = false
     @State private var error: String?
+    // 下一页提前拉好放这，滑到底续载时直接用，不用等网络
+    // （2026-12-11 录屏：点加载更多要等约 5 秒）
+    @State private var prefetched: [Int: BookListResponse] = [:]
+    @State private var prefetchKey = ""
 
     var body: some View {
         NavigationStack {
@@ -102,16 +106,45 @@ struct LibraryView: View {
         reload()
     }
 
+    private var filterKey: String { "\(tag)|\(area)|\(end)" }
+
     private func reload() {
         page = 1
         totalPages = 1
         books = []
+        prefetched = [:]
         Task { await loadPage(1, replace: true) }
     }
 
     private func loadMore() async {
         guard page < totalPages, !loadingMore else { return }
-        await loadPage(page + 1, replace: false)
+        let next = page + 1
+        if prefetchKey == filterKey, let res = prefetched[next] {
+            prefetched[next] = nil
+            books += res.list
+            page = res.page
+            totalPages = res.total_pages
+            error = nil
+            prefetchNext()
+            return
+        }
+        await loadPage(next, replace: false)
+    }
+
+    /// 当前页出完就后台预拉下一页（同时也把服务端缓存捂热）
+    private func prefetchNext() {
+        guard page < totalPages else { return }
+        let next = page + 1
+        guard prefetched[next] == nil else { return }
+        let key = filterKey
+        let t = tag, a = area, e = end
+        Task {
+            if let res = try? await IkanmhAPI.booklist(tag: t, area: a, end: e, page: next),
+               key == filterKey {
+                prefetched[next] = res
+                prefetchKey = key
+            }
+        }
     }
 
     private func loadPage(_ p: Int, replace: Bool) async {
@@ -123,6 +156,7 @@ struct LibraryView: View {
             page = res.page
             totalPages = res.total_pages
             error = nil
+            prefetchNext()
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
