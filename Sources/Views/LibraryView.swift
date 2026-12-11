@@ -131,7 +131,7 @@ struct LibraryView: View {
         await loadPage(next, replace: false)
     }
 
-    /// 当前页出完就后台预拉下一页（同时也把服务端缓存捂热）
+    /// 当前页出完就后台预拉下一页（同时也把服务端分页缓存捂热）
     private func prefetchNext() {
         guard page < totalPages else { return }
         let next = page + 1
