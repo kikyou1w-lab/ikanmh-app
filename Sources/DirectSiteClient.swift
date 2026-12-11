@@ -176,12 +176,14 @@ extension String {
 // MARK: - 站内 HTML 解析（从 worker.js 原样移植）
 
 enum SiteParse {
-    // 图床 www.jjmhw12.top 已死（2026-11-26 19:22 两家 DoH 均 NXDOMAIN），站内图片地址全指它；
-    // 同路径改走主站域名实测能出图，故所有图片地址一律换主站。
-    static let imgHost = "https://www.ikanmh.xyz"
+    // 图床域名会换：www.jjmhw12.top 已死（2026-11-26 19:22 两家 DoH 均 NXDOMAIN），
+    // 站一夜之间换成 www.jjmhw13.one；同路径改走主站域名实测能出图，
+    // 故所有图片地址一律换主站，且不再写死某个图床域名。
+    // 2026-12-11：www.ikanmh.xyz 已打不开，图片改走当前活着的 www.jjmhw13.one
+    static let imgHost = "https://www.jjmhw13.one"
 
     static func fixImg(_ u: String?) -> String? {
-        u?.replacingOccurrences(of: "www.jjmhw12.top", with: "www.ikanmh.xyz")
+        u.map { RX.replace(#"www\.jjmhw[^/"\s]+"#, in: $0, with: "www.jjmhw13.one") }
     }
 
     static func coverUrl(_ id: Int) -> String {
@@ -376,7 +378,7 @@ enum SiteParse {
             if description.hasSuffix("」") { description.removeLast() }
             description = description.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let cover = fixImg(RX.first(#"<img[^>]*src="(https://www\.jjmhw12\.top/static/upload/book/\d+/cover\.jpg)""#, in: html).g(1)) ?? coverUrl(id)
+        let cover = fixImg(RX.first(#"<img[^>]*src="(https://[^/]+/static/upload/book/\d+/cover\.jpg)""#, in: html).g(1)) ?? coverUrl(id)
         var chapters: [ChapterRef] = []
         var seen = Set<Int>()
         for groups in RX.all(#"<a href="/chapter/(\d+)" target="_blank" rel="nofollow">([^<]*)</a>"#, in: html) {
@@ -391,7 +393,7 @@ enum SiteParse {
         )
     }
 
-    // 图片：<img class="lazy" data-original="https://www.jjmhw12.top/
+    // 图片：<img class="lazy" data-original="https://www.jjmhw13.one/ （图床域名会换）
     // static/upload/book/{book_id}/{chapter_id}/{seq}.jpg"> 按顺序排列
     static func parseChapter(_ html: String, id: Int) -> ChapterDetail {
         let title = clean(RX.first(#"<h1 class="title">([^<]*)</h1>"#, in: html).g(1))
@@ -437,8 +439,10 @@ actor DirectSiteClient {
     /// 桌面版 Chrome UA（worker.js 同款）。iPhone UA 会拿到另一套版面，解析会错。
     static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    /// 同站域名只写一处，按顺序试（同站同库，书号一致）
+    /// 同站域名只写一处，按顺序试（同站同库，书号一致）。
+    /// 2026-11-29 凌晨其余四家全超时，只有 www.jjmhw13.one 能打开，故放第一位。
     static let domains = [
+        "https://www.jjmhw13.one",
         "https://www.ikanmh.xyz",
         "https://jjmhw.cc",
         "https://ikanmh.top",
