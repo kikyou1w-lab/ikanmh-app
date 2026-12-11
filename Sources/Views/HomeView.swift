@@ -84,7 +84,7 @@ struct HomeView: View {
                     LoadingView()
                 }
             }
-            .navigationTitle("漫小肆")
+            .navigationTitle("韩漫屋")
             .navigationDestination(for: BookCard.self) { book in
                 BookDetailView(bookId: book.id)
             }
