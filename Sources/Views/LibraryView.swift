@@ -20,6 +20,7 @@ struct LibraryView: View {
     // （2026-12-11 录屏：点加载更多要等约 5 秒）
     @State private var prefetched: [Int: BookListResponse] = [:]
     @State private var prefetchKey = ""
+    @State private var prefetchTask: Task<BookListResponse?, Never>?
 
     var body: some View {
         NavigationStack {
@@ -66,27 +67,32 @@ struct LibraryView: View {
                                     NavigationLink(value: book) { BookGridCard(book: book) }
                                         .buttonStyle(.plain)
                                 }
-                            }
-                            .padding()
-                            if page < totalPages {
-                                if let error {
-                                    // 自动加载失败才露手动重试，避免无限重试
-                                    Button("加载失败，点此重试") {
-                                        self.error = nil
-                                        Task { await loadMore() }
+                                // 续载触发点必须放在 LazyVGrid 里：放在网格外是非懒加载视图，
+                                // 进书库 onAppear 就触发、还会连环续载，请求一慢就一直转圈
+                                // （2026-12-12 老板实测滑到底一直「加载中…」）
+                                if page < totalPages {
+                                    Group {
+                                        if let error {
+                                            // 自动重试一次仍失败才露手动重试，避免无限重试
+                                            Button("加载失败，点此重试") {
+                                                self.error = nil
+                                                Task { await loadMore() }
+                                            }
+                                        } else {
+                                            // 滑到底自动续载下一页，不用再点「加载更多」
+                                            HStack(spacing: 8) {
+                                                ProgressView()
+                                                Text("加载中…").foregroundColor(.secondary)
+                                            }
+                                            .id(page)  // 每页换身份：底部还露着时也能继续自动续载
+                                            .onAppear { Task { await loadMore() } }
+                                        }
                                     }
-                                    .padding()
-                                } else {
-                                    // 滑到底自动续载下一页，不用再点「加载更多」
-                                    HStack(spacing: 8) {
-                                        ProgressView()
-                                        Text("加载中…").foregroundColor(.secondary)
-                                    }
-                                    .padding()
-                                    .id(page)  // 每页换身份：底部还露着时也能继续自动续载
-                                    .onAppear { Task { await loadMore() } }
+                                    .gridCellColumns(4)
+                                    .padding(.vertical, 12)
                                 }
                             }
+                            .padding()
                         }
                     }
                 }
@@ -113,12 +119,21 @@ struct LibraryView: View {
         totalPages = 1
         books = []
         prefetched = [:]
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        error = nil
         Task { await loadPage(1, replace: true) }
     }
 
     private func loadMore() async {
         guard page < totalPages, !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
         let next = page + 1
+        // 预拉还在路上就等它，别再发一个重复请求抢带宽、把等待拉长
+        if prefetchKey == filterKey, prefetched[next] == nil, let task = prefetchTask {
+            _ = await task.value
+        }
         if prefetchKey == filterKey, let res = prefetched[next] {
             prefetched[next] = nil
             books += res.list
@@ -138,16 +153,17 @@ struct LibraryView: View {
         guard prefetched[next] == nil else { return }
         let key = filterKey
         let t = tag, a = area, e = end
-        Task {
-            if let res = try? await IkanmhAPI.booklist(tag: t, area: a, end: e, page: next),
-               key == filterKey {
+        prefetchKey = key
+        prefetchTask = Task {
+            let res = try? await IkanmhAPI.booklist(tag: t, area: a, end: e, page: next)
+            if let res, key == filterKey {
                 prefetched[next] = res
-                prefetchKey = key
             }
+            return res
         }
     }
 
-    private func loadPage(_ p: Int, replace: Bool) async {
+    private func loadPage(_ p: Int, replace: Bool, attempt: Int = 0) async {
         if replace { loading = true } else { loadingMore = true }
         defer { loading = false; loadingMore = false }
         do {
@@ -158,6 +174,12 @@ struct LibraryView: View {
             error = nil
             prefetchNext()
         } catch {
+            // 续载失败自动重试一次，仍失败才露手动重试按钮，不无限转圈
+            if !replace, attempt < 1 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                await loadPage(p, replace: replace, attempt: attempt + 1)
+                return
+            }
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }

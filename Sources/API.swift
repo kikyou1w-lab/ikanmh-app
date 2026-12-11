@@ -21,7 +21,9 @@ enum IkanmhAPI {
     static func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         var request = URLRequest(url: url(path: path, query: query))
         request.setValue("Ikanmh-iOS/1.0", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 30
+        // 正常约 2 秒；30 秒才超时会让续载长时间转圈（2026-12-12 老板实测），
+        // 缩到 12 秒快速失败、切直连兜底
+        request.timeoutInterval = 12
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else {
             throw APIError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
