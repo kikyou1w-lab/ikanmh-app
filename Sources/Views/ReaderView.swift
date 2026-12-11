@@ -43,6 +43,12 @@ struct ReaderView: View {
             Group {
                 if loading && detail == nil {
                     ProgressView().tint(.white)
+                } else if let detail, detail.images.isEmpty {
+                    VStack(spacing: 12) {
+                        Text("这一话暂时没有图片").foregroundColor(.white)
+                        Button("重试") { Task { await load(force: true) } }
+                            .buttonStyle(.bordered).tint(.white)
+                    }
                 } else if let detail {
                     if pagingMode == "horizontal" {
                         TabView(selection: $currentIndex) {
@@ -172,6 +178,8 @@ struct ReaderView: View {
 
     private func go(to chapter: ChapterRef?) {
         guard let chapter else { return }
+        // 目录里点当前话不重载，免得闪一下黑屏还丢阅读位置
+        if chapter.id == currentChapter.id, detail != nil, error == nil { return }
         currentChapter = chapter
         detail = nil
         error = nil
@@ -188,17 +196,21 @@ struct ReaderView: View {
         didRestoreScroll = false
     }
 
-    private func load() async {
-        if detail?.id == currentChapter.id { return }
+    private func load(force: Bool = false) async {
+        if !force, detail?.id == currentChapter.id { return }
+        let requestedId = currentChapter.id
         loading = true
-        defer { loading = false }
+        defer { if requestedId == currentChapter.id { loading = false } }
         do {
-            let d = try await IkanmhAPI.chapter(id: currentChapter.id)
+            let d = try await IkanmhAPI.chapter(id: requestedId)
+            // 快速切话时旧请求后回来，别把上一话内容盖到当前话
+            guard requestedId == currentChapter.id else { return }
             detail = d
             error = nil
             warmUp(d)
             store.recordHistory(book: book, chapter: ChapterRef(id: d.id, title: d.title))
         } catch {
+            guard requestedId == currentChapter.id else { return }
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
@@ -212,7 +224,9 @@ struct ReaderView: View {
             for url in urls.prefix(6) {
                 Task { _ = await ImageCache.shared.image(for: url) }
             }
-            await ImageCache.shared.prefetch(urls: Array(urls.dropFirst(6)))
+            // 只预拉后面 30 张：一话上百张全预拉抢带宽又费流量，
+            // 滚动时 ReaderImage 还会接着预拉后面的
+            await ImageCache.shared.prefetch(urls: Array(urls.dropFirst(6).prefix(30)))
         }
         if let next = d.next {
             Task {
@@ -234,6 +248,8 @@ struct ReaderView: View {
 
     /// index 变化且距上次保存超过 2 秒才写；退出阅读器时强制写一次。
     private func saveProgress(force: Bool) {
+        // 章节没加载出来就退出时别写进度，免得把上次位置冲成第 1 张
+        guard detail != nil else { return }
         guard currentIndex != lastSavedIndex else { return }
         let now = Date()
         guard force || now.timeIntervalSince(lastSavedAt) > 2 else { return }
@@ -356,6 +372,7 @@ struct ChapterListSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List(chapters) { ch in
                 Button {
                     onSelect(ch)
@@ -368,6 +385,14 @@ struct ChapterListSheet: View {
                         }
                     }
                 }
+                .id(ch.id)
+            }
+            .onAppear {
+                // 目录打开直接定位到当前话，几百话不用从头翻
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    proxy.scrollTo(currentId, anchor: .center)
+                }
+            }
             }
             .navigationTitle("\(book.title) · 目录")
             .navigationBarTitleDisplayMode(.inline)

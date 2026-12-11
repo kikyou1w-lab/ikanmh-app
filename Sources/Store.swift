@@ -88,7 +88,8 @@ final class LibraryStore: ObservableObject {
         if let i = favorites.firstIndex(where: { $0.bookId == book.id }) {
             favorites.remove(at: i)
         } else {
-            favorites.append(FavoriteEntry(bookId: book.id, title: book.title, cover: book.cover))
+            // 新收藏排最前，和阅读历史一致，不用翻到底找刚收藏的
+            favorites.insert(FavoriteEntry(bookId: book.id, title: book.title, cover: book.cover), at: 0)
         }
         save(favorites, key: favoritesKey)
     }

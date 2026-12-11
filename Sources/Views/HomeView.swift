@@ -42,7 +42,7 @@ struct HomeView: View {
                                 section(title: "本月人气") {
                                     ScrollView(.horizontal, showsIndicators: false) {
                                         LazyHStack(alignment: .top, spacing: 12) {
-                                            ForEach(home.popular) { book in
+                                            ForEach(home.popular.dedupedById) { book in
                                                 NavigationLink(value: book) {
                                                     VStack(alignment: .leading, spacing: 4) {
                                                         BookCoverView(url: book.cover)
@@ -104,7 +104,7 @@ struct HomeView: View {
             columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
             spacing: 12
         ) {
-            ForEach(books) { book in
+            ForEach(books.dedupedById) { book in
                 NavigationLink(value: book) { BookGridCard(book: book) }
                     .buttonStyle(.plain)
             }

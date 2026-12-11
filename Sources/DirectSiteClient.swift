@@ -717,6 +717,24 @@ actor DirectSiteClient {
         if chapterMemory.count > 60 { chapterMemory.removeAll(); chapterMemory[detail.id] = detail }
         guard let data = try? JSONEncoder().encode(detail) else { return }
         try? data.write(to: chapterCacheDir.appendingPathComponent("\(detail.id).json"), options: .atomic)
+        pruneChapterCacheIfNeeded()
+    }
+
+    /// 章节缓存文件只增不减会越攒越多：超过 300 个删最旧的，留 240 个
+    private func pruneChapterCacheIfNeeded() {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(
+            at: chapterCacheDir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]), files.count > 300 else { return }
+        let sorted = files.sorted {
+            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return a < b
+        }
+        for file in sorted.prefix(files.count - 240) {
+            try? fm.removeItem(at: file)
+        }
     }
 
     private func fetchChapter(id: Int) async throws -> ChapterDetail {

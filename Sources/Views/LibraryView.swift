@@ -148,6 +148,7 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
 
     private func loadMore() async {
         guard page < totalPages, !loadingMore else { return }
+        let gen = generation
         loadingMore = true
         defer { loadingMore = false }
         let next = page + 1
@@ -155,9 +156,10 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
         if prefetchKey == filterKey, prefetched[next] == nil, let task = prefetchTask {
             _ = await task.value
         }
+        guard gen == generation else { return }
         if prefetchKey == filterKey, let res = prefetched[next] {
             prefetched[next] = nil
-            books += res.list
+            books = (books + res.list).dedupedById
             page = res.page
             totalPages = res.total_pages
             error = nil
@@ -194,7 +196,7 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
         do {
             let res = try await IkanmhAPI.booklist(tag: tag, area: area, end: end, page: p)
             guard gen == generation else { return }
-            if replace { books = res.list } else { books += res.list }
+            books = replace ? res.list.dedupedById : (books + res.list).dedupedById
             page = res.page
             totalPages = res.total_pages
             error = nil

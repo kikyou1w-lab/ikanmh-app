@@ -52,13 +52,19 @@ actor ImageCache {
         if let cached = memory.object(forKey: key as NSString) {
             return cached
         }
-        if let data = loadFromDisk(url), let img = Self.decode(data, maxPixelSize: maxPixelSize) {
+        // 磁盘读+解码放后台并行做：以前都在 actor 里串行执行，
+        // 一屏封面逐张排队解码，滚动时明显卡顿
+        let diskImage = await Task.detached(priority: .userInitiated) { [directory] in
+            Self.loadAndDecode(url: url, directory: directory, maxPixelSize: maxPixelSize)
+        }.value
+        if let img = diskImage {
             memory.setObject(img, forKey: key as NSString, cost: Self.cost(of: img))
             return img
         }
         let flightKey = url.absoluteString
         if let existing = inFlight[flightKey] {
-            guard let data = await existing.value, let img = Self.decode(data, maxPixelSize: maxPixelSize) else { return nil }
+            guard let data = await existing.value,
+                  let img = await Self.decodeDetached(data, maxPixelSize: maxPixelSize) else { return nil }
             memory.setObject(img, forKey: key as NSString, cost: Self.cost(of: img))
             return img
         }
@@ -82,7 +88,7 @@ actor ImageCache {
         }
         inFlight[flightKey] = nil
         storeToDisk(url, data: data)
-        guard let img = Self.decode(data, maxPixelSize: maxPixelSize) else { return nil }
+        guard let img = await Self.decodeDetached(data, maxPixelSize: maxPixelSize) else { return nil }
         memory.setObject(img, forKey: key as NSString, cost: Self.cost(of: img))
         return img
     }
@@ -136,7 +142,25 @@ actor ImageCache {
 
     /// 按最大边长降采样解码：章节原图常有两三千像素宽，屏幕只要约 1300，
     /// 直接解原图又慢又吃内存。降采样后显示效果不变。
-    private static func decode(_ data: Data, maxPixelSize: Int) -> UIImage? {
+    private nonisolated static func decodeDetached(_ data: Data, maxPixelSize: Int) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) { decode(data, maxPixelSize: maxPixelSize) }.value
+    }
+
+    private nonisolated static func loadAndDecode(url: URL, directory: URL, maxPixelSize: Int) -> UIImage? {
+        let hash = SHA256.hash(data: Data(url.absoluteString.utf8))
+        let name = hash.map { String(format: "%02x", $0) }.joined()
+        let file = directory.appendingPathComponent(name)
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        if let values = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
+           let date = values.contentModificationDate,
+           Date().timeIntervalSince(date) > 86400 {
+            try? FileManager.default.setAttributes(
+                [.modificationDate: Date()], ofItemAtPath: file.path)
+        }
+        return decode(data, maxPixelSize: maxPixelSize)
+    }
+
+    private nonisolated static func decode(_ data: Data, maxPixelSize: Int) -> UIImage? {
         let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
             return UIImage(data: data)
@@ -164,19 +188,6 @@ actor ImageCache {
         let hash = SHA256.hash(data: Data(url.absoluteString.utf8))
         let name = hash.map { String(format: "%02x", $0) }.joined()
         return directory.appendingPathComponent(name)
-    }
-
-    private func loadFromDisk(_ url: URL) -> Data? {
-        let file = fileURL(for: url)
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        // 命中就刷新修改时间（一天最多刷一次），淘汰时删的是真最久没看的
-        if let values = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
-           let date = values.contentModificationDate,
-           Date().timeIntervalSince(date) > 86400 {
-            try? FileManager.default.setAttributes(
-                [.modificationDate: Date()], ofItemAtPath: file.path)
-        }
-        return data
     }
 
     private func storeToDisk(_ url: URL, data: Data) {
@@ -277,11 +288,10 @@ struct CachedImage<Content: View>: View {
             phase = .failure
             return
         }
-        if let img = await ImageCache.shared.image(for: u, maxPixelSize: maxPixelSize) {
-            phase = .success(img)
-        } else {
-            phase = .failure
-        }
+        let img = await ImageCache.shared.image(for: u, maxPixelSize: maxPixelSize)
+        // 视图已被复用去显示别的图/任务已取消时，旧结果别盖到新图上
+        guard !Task.isCancelled, loadedURL == url else { return }
+        phase = img.map(CachedImagePhase.success) ?? .failure
     }
 
     private func prefetch() {

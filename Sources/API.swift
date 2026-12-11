@@ -42,6 +42,14 @@ enum IkanmhAPI {
     // 老板 2026-12-12 拍板：只直连 www.ikanmh.xyz 抓取，不再走 Worker/多域名兜底
 }
 
+extension Array where Element == BookCard {
+    /// 按 id 去重保序：站上分页/榜单偶有重复条目，ForEach 撞 id 会闪烁甚至丢卡片
+    var dedupedById: [BookCard] {
+        var seen = Set<Int>()
+        return filter { seen.insert($0.id).inserted }
+    }
+}
+
 enum APIError: LocalizedError {
     case http(Int)
     case decoding(Error)
