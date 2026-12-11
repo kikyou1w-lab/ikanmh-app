@@ -461,18 +461,18 @@ actor DirectSiteClient {
 
     // MARK: 抓取
 
-    /// 单次请求，不重试；失败由调用方换域名
-    private func download(urlString: String) async throws -> String {
+    /// 抓一个页面。只对真网络错误和 5xx 重试（最多 3 次、间隔递增）；
+    /// 4xx 是地址/内容问题，重试也不会好，立即失败别让用户干等。
+    /// lightweight=true 给补更新日期这类后台小请求用：只试一次、8 秒超时，
+    /// 抓不到就留空，绝不拖住列表显示。
+    private func download(urlString: String, lightweight: Bool = false) async throws -> String {
         guard let url = URL(string: urlString) else { throw DirectError.badURL }
         var request = URLRequest(url: url)
         request.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
-        // 直连是 Worker 挂了才走的兜底：手机出口被拦时连接会挂起，超时设 10 秒快速失败、
-        // 换下一个域名，别让用户对着空白等半天
-        request.timeoutInterval = 15
-        // 网络失败自动重试：最多 3 次，间隔递增，仍失败才抛错给 UI 显示重试
+        request.timeoutInterval = lightweight ? 8 : 12
         var lastError: Error = DirectError.allDomainsFailed
-        for attempt in 0..<3 {
+        for attempt in 0..<(lightweight ? 1 : 3) {
             if attempt > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
             }
@@ -483,6 +483,9 @@ actor DirectSiteClient {
                 }
                 if let html = String(data: data, encoding: .utf8) { return html }
                 return String(decoding: data, as: UTF8.self)
+            } catch let error as DirectError {
+                if case .http(let code) = error, code < 500 { throw error }
+                lastError = error
             } catch {
                 lastError = error
             }
@@ -491,12 +494,12 @@ actor DirectSiteClient {
     }
 
     /// 按域名顺序抓一个 path，成功就记住这个域名
-    private func fetchHTML(path: String) async throws -> String {
+    private func fetchHTML(path: String, lightweight: Bool = false) async throws -> String {
         var lastError: Error = DirectError.allDomainsFailed
         for attempt in 0..<Self.domains.count {
             let domain = Self.domains[(domainIndex + attempt) % Self.domains.count]
             do {
-                let html = try await download(urlString: domain + path)
+                let html = try await download(urlString: domain + path, lightweight: lightweight)
                 domainIndex = (domainIndex + attempt) % Self.domains.count
                 return html
             } catch {
@@ -571,7 +574,7 @@ actor DirectSiteClient {
                 for id in chunk {
                     group.addTask {
                         do {
-                            let html = try await self.fetchHTML(path: "/book/\(id)")
+                            let html = try await self.fetchHTML(path: "/book/\(id)", lightweight: true)
                             if let m = RX.first(#"更新时间：([^<]*)<"#, in: html).g(1) {
                                 return (id, SiteParse.clean(m))
                             }

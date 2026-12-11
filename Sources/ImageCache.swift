@@ -88,13 +88,29 @@ actor ImageCache {
     }
 
     /// 后台预加载一批 URL（低优先级），已在内存/磁盘或正在下的直接跳过。
+    /// 每批最多 6 张并行：以前一股脑全发出去，几十个预加载任务抢带宽，
+    /// 正在看的那张反而变慢。
     func prefetch(urls: [URL], maxPixelSize: Int = 1600) async {
+        var pending: [URL] = []
         for url in urls {
             let key = "\(url.absoluteString)#\(maxPixelSize)"
             if memory.object(forKey: key as NSString) != nil { continue }
             if inFlight[url.absoluteString] != nil { continue }
             if FileManager.default.fileExists(atPath: fileURL(for: url).path) { continue }
-            Task { _ = await self.image(for: url, maxPixelSize: maxPixelSize, priority: URLSessionTask.lowPriority) }
+            pending.append(url)
+        }
+        var start = 0
+        while start < pending.count {
+            let chunk = Array(pending[start..<min(start + 6, pending.count)])
+            await withTaskGroup(of: Void.self) { group in
+                for url in chunk {
+                    group.addTask {
+                        _ = await self.image(for: url, maxPixelSize: maxPixelSize,
+                                             priority: URLSessionTask.lowPriority)
+                    }
+                }
+            }
+            start += 6
         }
     }
 
@@ -240,7 +256,9 @@ struct CachedImage<Content: View>: View {
     @ViewBuilder var content: (CachedImagePhase, @escaping () -> Void) -> Content
 
     @State private var phase: CachedImagePhase = .empty
+    @State private var loadedURL = ""
     @State private var retryNonce = 0
+    @State private var didPrefetch = false
 
     var body: some View {
         content(phase) { retryNonce += 1 }
@@ -249,7 +267,12 @@ struct CachedImage<Content: View>: View {
     }
 
     private func load() async {
-        phase = .empty
+        // 同一张图重复出现（滚动回来、视图重建）时保留已显示的图，
+        // 不要先闪回占位转圈再出图；换了 URL 才重置。
+        if loadedURL != url {
+            phase = .empty
+            loadedURL = url
+        }
         guard let u = URL(string: url) else {
             phase = .failure
             return
@@ -262,7 +285,9 @@ struct CachedImage<Content: View>: View {
     }
 
     private func prefetch() {
-        guard !prefetchURLs.isEmpty else { return }
+        // 同一个视图只预加载一次，避免滚动时 onAppear 反复触发排队
+        guard !didPrefetch, !prefetchURLs.isEmpty else { return }
+        didPrefetch = true
         let urls = prefetchURLs.compactMap { URL(string: $0) }
         guard !urls.isEmpty else { return }
         Task { await ImageCache.shared.prefetch(urls: urls, maxPixelSize: maxPixelSize) }

@@ -41,7 +41,7 @@ struct HomeView: View {
                             if !home.popular.isEmpty {
                                 section(title: "本月人气") {
                                     ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(alignment: .top, spacing: 12) {
+                                        LazyHStack(alignment: .top, spacing: 12) {
                                             ForEach(home.popular) { book in
                                                 NavigationLink(value: book) {
                                                     VStack(alignment: .leading, spacing: 4) {

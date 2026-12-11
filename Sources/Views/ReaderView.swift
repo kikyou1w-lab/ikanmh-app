@@ -49,7 +49,7 @@ struct ReaderView: View {
                             ForEach(Array(detail.images.enumerated()), id: \.offset) { index, url in
                                 ReaderImage(
                                     url: url,
-                                    prefetchURLs: Array(detail.images.dropFirst(index + 1).prefix(10))
+                                    prefetchURLs: Array(detail.images.dropFirst(index + 1).prefix(3))
                                 )
                                 .tag(index)
                             }
@@ -68,7 +68,7 @@ struct ReaderView: View {
                         }
                     } else {
                     ScrollViewReader { proxy in
-                        ScrollView {
+                        ScrollView(showsIndicators: false) {
                             LazyVStack(spacing: 0) {
                                 ForEach(Array(detail.images.enumerated()), id: \.offset) { index, url in
                                     ReaderImage(
@@ -103,7 +103,13 @@ struct ReaderView: View {
         // 内容全屏铺满、工具栏浮在上面：转场和显隐工具栏时安全区变化
         // 不再挤压阅读画面，避免侧滑返回时错位撕裂。
         .ignoresSafeArea()
-        .preferredColorScheme(.dark)
+        // 不要用 preferredColorScheme(.dark)：它切的是整个窗口，
+        // 侧滑返回时上一页会被渲染成黑底再闪回白底（2026-12-12 录屏闪黑白）。
+        // 只染阅读页自己的导航栏和底栏，上一页保持原样，过渡才干净。
+        .toolbarBackground(Color.black, for: .navigationBar, .bottomBar)
+        .toolbarBackground(.visible, for: .navigationBar, .bottomBar)
+        .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
+        .background(InteractivePopControl(enabled: pagingMode != "horizontal"))
         .navigationTitle(detail?.title ?? currentChapter.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -271,18 +277,20 @@ struct ReaderImage: View {
             case .success(let image):
                 Image(uiImage: image).resizable().scaledToFit()
             case .failure:
-                Color(white: 0.12)
-                    .frame(height: 400)
-                    .overlay {
-                        VStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle")
-                                .foregroundColor(.gray)
-                            Text("加载失败，点一下重试")
-                                .font(.subheadline)
-                                .foregroundColor(.gray)
+                Button { retry() } label: {
+                    Color(white: 0.12)
+                        .frame(height: 400)
+                        .overlay {
+                            VStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .foregroundColor(.gray)
+                                Text("加载失败，点一下重试")
+                                    .font(.subheadline)
+                                    .foregroundColor(.gray)
+                            }
                         }
-                    }
-                    .onTapGesture { retry() }
+                }
+                .buttonStyle(.plain)
             case .empty:
                 Color(white: 0.08)
                     .frame(height: 400)
@@ -369,5 +377,53 @@ struct ChapterListSheet: View {
                 }
             }
         }
+    }
+}
+
+
+/// 左右翻页（TabView 分页滚动）时关掉系统侧滑返回：两个横向手势抢同一
+/// 段滑动，画面会被撕成两半（2026-12-12 老板录屏）。竖向滚动模式不关。
+/// 离开阅读页时恢复，避免影响其他页面。
+struct InteractivePopControl: UIViewRepresentable {
+    var enabled: Bool
+
+    final class Coordinator {
+        weak var nav: UINavigationController?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView { UIView() }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        let coordinator = context.coordinator
+        DispatchQueue.main.async {
+            if let nav = view.owningNavigationController() {
+                coordinator.nav = nav
+            }
+            coordinator.nav?.interactivePopGestureRecognizer?.isEnabled = enabled
+        }
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        // 视图拆除时响应链可能已断，用之前存下的导航控制器恢复侧滑返回
+        DispatchQueue.main.async {
+            coordinator.nav?.interactivePopGestureRecognizer?.isEnabled = true
+        }
+    }
+}
+
+private extension UIView {
+    /// 沿响应链找到自己所在的视图控制器，再拿它的导航控制器
+    /// （每个 Tab 各有一个 NavigationStack，不能从根视图乱找第一个）。
+    func owningNavigationController() -> UINavigationController? {
+        var responder: UIResponder? = self
+        while let r = responder {
+            if let vc = r as? UIViewController {
+                return vc.navigationController
+            }
+            responder = r.next
+        }
+        return nil
     }
 }

@@ -20,6 +20,11 @@ struct RankView: View {
                         }
                         .pickerStyle(.segmented)
                         .padding()
+                        if rank.list(for: selected).isEmpty {
+                            Text("这个榜单暂时没有数据")
+                                .foregroundColor(.secondary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
                         List(rank.list(for: selected)) { item in
                             NavigationLink(value: BookCard(id: item.id, title: item.title, cover: item.cover)) {
                                 HStack(spacing: 12) {
@@ -35,6 +40,8 @@ struct RankView: View {
                             }
                         }
                         .listStyle(.plain)
+                        .refreshable { await load(force: true) }
+                        }
                     }
                 } else if let error {
                     ErrorView(message: error) { Task { await load() } }
@@ -48,8 +55,8 @@ struct RankView: View {
         }
     }
 
-    private func load() async {
-        if rank != nil { return }
+    private func load(force: Bool = false) async {
+        if rank != nil && !force { return }
         loading = true
         defer { loading = false }
         do {

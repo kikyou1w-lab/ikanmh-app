@@ -3,38 +3,10 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// 线上 API: https://ikanmh-api.kikyou1w.workers.dev
-/// App 数据优先从这里拿；Worker 拿不到（非 200 或网络错）时自动切直连抓站
-/// （DirectSiteClient：手机直接抓源站，桌面 UA，四域名按序兜底），UI 不用改。
-/// 接口返回的数据本身不含任何广告元素，App 内也不接任何广告 SDK。
+/// 数据层入口：老板 2026-12-12 拍板只直连 www.ikanmh.xyz 一个网址
+/// （他自己有分流），不走 Worker、不搞多域名兜底。实际抓取解析在
+/// DirectSiteClient，这里只保留统一接口和数据模型。
 enum IkanmhAPI {
-    static let baseURL = URL(string: "https://ikanmh-api.kikyou1w.workers.dev")!
-
-    static func url(path: String, query: [String: String] = [:]) -> URL {
-        var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty {
-            comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
-        }
-        return comps.url!
-    }
-
-    static func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
-        var request = URLRequest(url: url(path: path, query: query))
-        request.setValue("Ikanmh-iOS/1.0", forHTTPHeaderField: "User-Agent")
-        // 正常约 2 秒；30 秒才超时会让续载长时间转圈（2026-12-12 老板实测），
-        // 缩到 12 秒快速失败、切直连兜底
-        request.timeoutInterval = 12
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else {
-            throw APIError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
-        }
-        do {
-            return try JSONDecoder().decode(T.self, from: data)
-        } catch {
-            throw APIError.decoding(error)
-        }
-    }
-
     static func home() async throws -> HomeResponse {
         try await DirectSiteClient.shared.home()
     }

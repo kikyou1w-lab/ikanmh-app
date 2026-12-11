@@ -7,6 +7,7 @@ struct SearchView: View {
     @State private var searched = false
     @State private var loading = false
     @State private var error: String?
+    @State private var searchGeneration = 0
     @State private var history: [String] = UserDefaults.standard.stringArray(forKey: "ikanmh.search.history.v1") ?? []
 
     var body: some View {
@@ -22,9 +23,9 @@ struct SearchView: View {
                 }
                 .padding()
                 Group {
-                    if loading {
+                    if loading && results.isEmpty {
                         LoadingView()
-                    } else if let error {
+                    } else if let error, results.isEmpty {
                         ErrorView(message: error) { search() }
                     } else if searched {
                         if results.isEmpty {
@@ -102,16 +103,20 @@ struct SearchView: View {
         UserDefaults.standard.set(history, forKey: "ikanmh.search.history.v1")
         loading = true
         searched = true
+        searchGeneration += 1
+        let gen = searchGeneration
         Task {
             do {
                 let res = try await IkanmhAPI.search(keyword: kw)
+                guard gen == searchGeneration else { return }
                 results = res.list
                 total = res.total
                 error = nil
             } catch {
+                guard gen == searchGeneration else { return }
                 self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
-            loading = false
+            if gen == searchGeneration { loading = false }
         }
     }
 }

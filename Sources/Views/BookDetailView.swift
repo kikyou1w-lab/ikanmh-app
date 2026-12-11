@@ -131,6 +131,7 @@ struct BookDetailView: View {
                     }
                     .padding()
                 }
+                .refreshable { await load(force: true) }
             } else if let error {
                 ErrorView(message: error) { Task { await load() } }
             }
@@ -143,8 +144,8 @@ struct BookDetailView: View {
         .task { await load() }
     }
 
-    private func load() async {
-        if detail != nil { return }
+    private func load(force: Bool = false) async {
+        if detail != nil && !force { return }
         loading = true
         defer { loading = false }
         do {

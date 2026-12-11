@@ -21,6 +21,9 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
     @State private var prefetched: [Int: BookListResponse] = [:]
     @State private var prefetchKey = ""
     @State private var prefetchTask: Task<BookListResponse?, Never>?
+    // 每次换筛选/刷新递增：旧请求回来时对不上号就丢弃，
+    // 免得快速切换标签时旧结果盖掉新结果
+    @State private var generation = 0
 
     var body: some View {
         NavigationStack {
@@ -57,6 +60,10 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
                         LoadingView()
                     } else if let error, books.isEmpty {
                         ErrorView(message: error) { reload() }
+                    } else if books.isEmpty && !loading {
+                        Text("没有符合条件的漫画")
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ScrollView {
                             LazyVGrid(
@@ -110,6 +117,7 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
 
     /// 下拉刷新：回到第 1 页重新拉（等拉完转圈才停）
     private func refresh() async {
+        generation += 1
         page = 1
         totalPages = 1
         prefetched = [:]
@@ -127,6 +135,7 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
     private var filterKey: String { "\(tag)|\(area)|\(end)" }
 
     private func reload() {
+        generation += 1
         page = 1
         totalPages = 1
         books = []
@@ -179,16 +188,19 @@ struct LibraryView: View { // 构建51排队被取消，重新触发
     }
 
     private func loadPage(_ p: Int, replace: Bool, attempt: Int = 0) async {
+        let gen = generation
         if replace { loading = true } else { loadingMore = true }
-        defer { loading = false; loadingMore = false }
+        defer { if gen == generation { loading = false; loadingMore = false } }
         do {
             let res = try await IkanmhAPI.booklist(tag: tag, area: area, end: end, page: p)
+            guard gen == generation else { return }
             if replace { books = res.list } else { books += res.list }
             page = res.page
             totalPages = res.total_pages
             error = nil
             prefetchNext()
         } catch {
+            guard gen == generation else { return }
             // 续载失败自动重试一次，仍失败才露手动重试按钮，不无限转圈
             if !replace, attempt < 1 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)

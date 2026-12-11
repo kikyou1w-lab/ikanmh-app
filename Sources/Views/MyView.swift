@@ -32,11 +32,14 @@ struct MyView: View {
                     } else {
                         ForEach(store.history) { entry in
                             NavigationLink(value: BookCard(id: entry.bookId, title: entry.bookTitle, cover: entry.cover)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.bookTitle).lineLimit(1)
-                                    Text("看到 \(entry.chapterTitle) · \(entry.date, style: .relative)")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
+                                HStack(spacing: 12) {
+                                    BookCoverView(url: entry.cover).frame(width: 48)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.bookTitle).lineLimit(1)
+                                        Text("看到 \(entry.chapterTitle) · \(entry.date, style: .relative)")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
                                 }
                             }
                         }
