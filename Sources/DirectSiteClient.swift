@@ -180,10 +180,10 @@ enum SiteParse {
     // 站一夜之间换成 www.jjmhw13.one；同路径改走主站域名实测能出图，
     // 故所有图片地址一律换主站，且不再写死某个图床域名。
     // 2026-12-11：www.ikanmh.xyz 已打不开，图片改走当前活着的 www.jjmhw13.one
-    static let imgHost = "https://www.jjmhw13.one"
+    static let imgHost = "https://www.ikanmh.xyz"
 
     static func fixImg(_ u: String?) -> String? {
-        u.map { RX.replace(#"www\.jjmhw[^/"\s]+"#, in: $0, with: "www.jjmhw13.one") }
+        u.map { RX.replace(#"www\.jjmhw[^/"\s]+"#, in: $0, with: "www.ikanmh.xyz") }
     }
 
     static func coverUrl(_ id: Int) -> String {
@@ -441,12 +441,10 @@ actor DirectSiteClient {
 
     /// 同站域名只写一处，按顺序试（同站同库，书号一致）。
     /// 2026-11-29 凌晨其余四家全超时，只有 www.jjmhw13.one 能打开，故放第一位。
+    // 老板 2026-12-12 拍板：只用 www.ikanmh.xyz 一个网址（他有分流走香港），
+    // 不要多域名兜底切换。http 会自动跳 https，App 直接用 https。
     static let domains = [
-        "https://www.jjmhw13.one",
         "https://www.ikanmh.xyz",
-        "https://jjmhw.cc",
-        "https://ikanmh.top",
-        "https://wxzhm.top",
     ]
 
     /// 上次成功的域名下标，下次先试它
@@ -462,13 +460,25 @@ actor DirectSiteClient {
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
         // 直连是 Worker 挂了才走的兜底：手机出口被拦时连接会挂起，超时设 10 秒快速失败、
         // 换下一个域名，别让用户对着空白等半天
-        request.timeoutInterval = 10
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else {
-            throw DirectError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
+        request.timeoutInterval = 15
+        // 网络失败自动重试：最多 3 次，间隔递增，仍失败才抛错给 UI 显示重试
+        var lastError: Error = DirectError.allDomainsFailed
+        for attempt in 0..<3 {
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
+            }
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else {
+                    throw DirectError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
+                }
+                if let html = String(data: data, encoding: .utf8) { return html }
+                return String(decoding: data, as: UTF8.self)
+            } catch {
+                lastError = error
+            }
         }
-        if let html = String(data: data, encoding: .utf8) { return html }
-        return String(decoding: data, as: UTF8.self)
+        throw lastError
     }
 
     /// 按域名顺序抓一个 path，成功就记住这个域名

@@ -7,6 +7,7 @@ struct SearchView: View {
     @State private var searched = false
     @State private var loading = false
     @State private var error: String?
+    @State private var history: [String] = UserDefaults.standard.stringArray(forKey: "ikanmh.search.history.v1") ?? []
 
     var body: some View {
         NavigationStack {
@@ -51,10 +52,37 @@ struct SearchView: View {
                                 .padding(.vertical)
                             }
                         }
-                    } else {
+                    } else if history.isEmpty {
                         Text("搜你想看的漫画")
                             .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        // 搜索历史：本地存，点一条直接搜，可清空
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Text("搜索历史").font(.headline)
+                                Spacer()
+                                Button("清空") {
+                                    history = []
+                                    UserDefaults.standard.removeObject(forKey: "ikanmh.search.history.v1")
+                                }
+                                .font(.subheadline)
+                            }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), alignment: .leading)], alignment: .leading, spacing: 8) {
+                                ForEach(history, id: \.self) { kw in
+                                    Button(kw) {
+                                        keyword = kw
+                                        search()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
             }
@@ -68,6 +96,10 @@ struct SearchView: View {
     private func search() {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
+        history.removeAll { $0 == kw }
+        history.insert(kw, at: 0)
+        if history.count > 20 { history = Array(history.prefix(20)) }
+        UserDefaults.standard.set(history, forKey: "ikanmh.search.history.v1")
         loading = true
         searched = true
         Task {

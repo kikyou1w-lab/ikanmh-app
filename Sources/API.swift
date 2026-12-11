@@ -36,10 +36,7 @@ enum IkanmhAPI {
     }
 
     static func home() async throws -> HomeResponse {
-        try await withFallback(
-            { try await get("api/home") },
-            { try await DirectSiteClient.shared.home() }
-        )
+        try await DirectSiteClient.shared.home()
     }
 
     static func booklist(tag: String?, area: Int?, end: Int?, page: Int) async throws -> BookListResponse {
@@ -47,58 +44,30 @@ enum IkanmhAPI {
         if let tag, !tag.isEmpty, tag != "全部" { q["tag"] = tag }
         if let area, area >= 0 { q["area"] = String(area) }
         if let end, end >= 0 { q["end"] = String(end) }
-        return try await withFallback(
-            { try await get("api/booklist", query: q) },
-            { try await DirectSiteClient.shared.booklist(tag: tag, area: area, end: end, page: page) }
-        )
+        return try await DirectSiteClient.shared.booklist(tag: tag, area: area, end: end, page: page)
     }
 
     static func update(page: Int) async throws -> UpdateResponse {
-        try await withFallback(
-            { try await get("api/update", query: ["page": String(page)]) },
-            { try await DirectSiteClient.shared.update(page: page) }
-        )
+        try await DirectSiteClient.shared.update(page: page)
     }
 
     static func rank() async throws -> RankResponse {
-        try await withFallback(
-            { try await get("api/rank") },
-            { try await DirectSiteClient.shared.rank() }
-        )
+        try await DirectSiteClient.shared.rank()
     }
 
     static func search(keyword: String) async throws -> SearchResponse {
-        try await withFallback(
-            { try await get("api/search", query: ["keyword": keyword]) },
-            { try await DirectSiteClient.shared.search(keyword: keyword) }
-        )
+        try await DirectSiteClient.shared.search(keyword: keyword)
     }
 
     static func book(id: Int) async throws -> BookDetail {
-        try await withFallback(
-            { try await get("api/book/\(id)") },
-            { try await DirectSiteClient.shared.book(id: id) }
-        )
+        try await DirectSiteClient.shared.book(id: id)
     }
 
     static func chapter(id: Int) async throws -> ChapterDetail {
-        try await withFallback(
-            { try await get("api/chapter/\(id)") },
-            { try await DirectSiteClient.shared.chapter(id: id) }
-        )
+        try await DirectSiteClient.shared.chapter(id: id)
     }
 
-    /// 先走 Worker，失败（非 200、网络错、解析错）就切直连抓站
-    private static func withFallback<T>(
-        _ worker: () async throws -> T,
-        _ direct: () async throws -> T
-    ) async throws -> T {
-        do {
-            return try await worker()
-        } catch {
-            return try await direct()
-        }
-    }
+    // 老板 2026-12-12 拍板：只直连 www.ikanmh.xyz 抓取，不再走 Worker/多域名兜底
 }
 
 enum APIError: LocalizedError {

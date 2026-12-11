@@ -41,13 +41,22 @@ actor ImageCache {
             return img
         }
         let task = Task<Data?, Never> {
-            do {
-                let (data, response) = try await URLSession.shared.data(from: url)
-                guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else { return nil }
-                return data
-            } catch {
-                return nil
+            // 图片失败自动重试：最多 3 次、单次超时 20 秒，仍失败才显示点按重试
+            for attempt in 0..<3 {
+                if attempt > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
+                }
+                do {
+                    var request = URLRequest(url: url)
+                    request.timeoutInterval = 20
+                    let (data, response) = try await URLSession.shared.data(for: request)
+                    guard let http = response as? HTTPURLResponse, 200..<300 ~= http.statusCode else { continue }
+                    return data
+                } catch {
+                    continue
+                }
             }
+            return nil
         }
         inFlight[key] = task
         guard let data = await task.value else {

@@ -24,6 +24,10 @@ struct ReaderView: View {
     @State private var lastSavedAt = Date.distantPast
     @State private var restoreTarget: Int?
     @State private var didRestoreScroll = false
+    @State private var showSettings = false
+    // 阅读设置持久化：亮度（0.3~1，黑色遮罩实现，不改系统亮度）、翻页方式
+    @AppStorage("ikanmh.reader.brightness") private var brightness: Double = 1.0
+    @AppStorage("ikanmh.reader.pagingMode") private var pagingMode: String = "vertical"
 
     init(book: BookDetail, chapter: ChapterRef, startIndex: Int = 0) {
         self.book = book
@@ -40,6 +44,26 @@ struct ReaderView: View {
                 if loading && detail == nil {
                     ProgressView().tint(.white)
                 } else if let detail {
+                    if pagingMode == "horizontal" {
+                        TabView(selection: $currentIndex) {
+                            ForEach(Array(detail.images.enumerated()), id: \.offset) { index, url in
+                                ReaderImage(
+                                    url: url,
+                                    prefetchURLs: Array(detail.images.dropFirst(index + 1).prefix(3))
+                                )
+                                .tag(index)
+                            }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
+                        .onTapGesture { chromeHidden.toggle() }
+                        .onChange(of: currentIndex) { _ in saveProgress(force: false) }
+                        .onAppear {
+                            if let target = restoreTarget {
+                                currentIndex = min(max(target, 0), max(detail.images.count - 1, 0))
+                                restoreTarget = nil
+                            }
+                        }
+                    } else {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 0) {
@@ -59,6 +83,7 @@ struct ReaderView: View {
                             restoreScroll(proxy: proxy, imageCount: detail.images.count)
                         }
                     }
+                    }
                 } else if let error {
                     VStack(spacing: 12) {
                         Text(error).foregroundColor(.white)
@@ -68,6 +93,9 @@ struct ReaderView: View {
                     }
                 }
             }
+            Color.black.opacity(1 - brightness)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
         }
         .preferredColorScheme(.dark)
         .navigationTitle(detail?.title ?? currentChapter.title)
@@ -84,7 +112,37 @@ struct ReaderView: View {
                 Spacer()
                 Button("下一话") { go(to: detail?.next) }
                     .disabled(detail?.next == nil)
+                Spacer()
+                Button("设置") { showSettings = true }
             }
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack {
+                Form {
+                    Section("亮度") {
+                        HStack {
+                            Image(systemName: "sun.min")
+                            Slider(value: $brightness, in: 0.3...1.0)
+                            Image(systemName: "sun.max")
+                        }
+                    }
+                    Section("翻页方式") {
+                        Picker("翻页方式", selection: $pagingMode) {
+                            Text("上下滚动").tag("vertical")
+                            Text("左右翻页").tag("horizontal")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+                .navigationTitle("阅读设置")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showSettings = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
         }
         .sheet(isPresented: $showChapters) {
             ChapterListSheet(

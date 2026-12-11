@@ -94,6 +94,7 @@ struct LibraryView: View {
                             }
                             .padding()
                         }
+                        .refreshable { await refresh() }
                     }
                 }
             }
@@ -105,6 +106,17 @@ struct LibraryView: View {
             // 否则已加载的页被清掉、列表滚回最顶部（2026-12-11 老板录屏反馈）
             .task { if books.isEmpty { reload() } }
         }
+    }
+
+    /// 下拉刷新：回到第 1 页重新拉（等拉完转圈才停）
+    private func refresh() async {
+        page = 1
+        totalPages = 1
+        prefetched = [:]
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        error = nil
+        await loadPage(1, replace: true)
     }
 
     private func selectTag(_ t: String) {
