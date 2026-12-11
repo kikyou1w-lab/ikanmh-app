@@ -46,14 +46,22 @@ struct BookDetailView: View {
                                         .font(.subheadline)
                                         .foregroundColor(.secondary)
                                 }
-                                Text("作者：\(detail.author)").font(.subheadline)
-                                Text("状态：\(detail.status) · \(detail.area)").font(.subheadline)
-                                Text("更新：\(detail.updated)")
-                                    .font(.subheadline)
-                                    .foregroundColor(.secondary)
-                                Text("点击：\(detail.views)")
-                                    .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                if !detail.author.isEmpty {
+                                    Text("作者：\(detail.author)").font(.subheadline)
+                                }
+                                if !detail.status.isEmpty || !detail.area.isEmpty {
+                                    Text("状态：\(detail.status) · \(detail.area)").font(.subheadline)
+                                }
+                                if !detail.updated.isEmpty {
+                                    Text("更新：\(detail.updated)")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                }
+                                if detail.views > 0 {
+                                    Text("点击：\(detail.views)")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                }
                                 StarsView(stars: detail.stars)
                             }
                         }
@@ -106,6 +114,12 @@ struct BookDetailView: View {
                             Spacer()
                             Button(reversed ? "正序" : "倒序") { reversed.toggle() }
                                 .font(.subheadline)
+                        }
+                        if detail.chapters.isEmpty {
+                            Text("暂无章节")
+                                .foregroundColor(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
                         }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 8) {
                             ForEach(chapters) { ch in

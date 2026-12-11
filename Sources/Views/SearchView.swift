@@ -9,6 +9,7 @@ struct SearchView: View {
     @State private var error: String?
     @State private var searchGeneration = 0
     @State private var history: [String] = UserDefaults.standard.stringArray(forKey: "ikanmh.search.history.v1") ?? []
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -17,6 +18,7 @@ struct SearchView: View {
                     TextField("请输入漫画名称、作者名", text: $keyword)
                         .textFieldStyle(.roundedBorder)
                         .submitLabel(.search)
+                        .focused($searchFocused)
                         .onSubmit { search() }
                     Button("搜索") { search() }
                         .disabled(keyword.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -97,6 +99,7 @@ struct SearchView: View {
     private func search() {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
+        searchFocused = false  // 点搜索就收键盘，结果区完整露出来
         history.removeAll { $0 == kw }
         history.insert(kw, at: 0)
         if history.count > 20 { history = Array(history.prefix(20)) }
